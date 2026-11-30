@@ -18,6 +18,7 @@
 """
 import json
 import re
+from concurrent import futures
 import time
 
 from . import llm, tools
@@ -285,6 +286,13 @@ def run(route, model, history, emit, stop_flag=None, max_steps=8,
             emit({"type": "think", "text": plan_txt})
         emit({"type": "plan_done", "step": step_i, "text": plan_txt})
 
+        # ---- 工具执行：只读并发，写入/执行串行 ----
+        # 模型一轮里常常一次要求「读 A、读 B、读 C」，旧代码一个个跑，白白串行。
+        # 只读工具之间没有依赖，可以并发；write_file / run_cmd / run_python 有副作用，
+        # 必须按原顺序串行，否则两个写操作会互相踩。
+        # 切块规则：连续的只读调用合成一块并发跑，遇到写操作就断开单独跑。
+        _READ_ONLY = {"list_dir", "read_file", "search_text", "fetch_url"}
+        _todo = []
         for nm, ar, raw_call in calls_norm:
             key = nm + "|" + json.dumps(ar, ensure_ascii=False, sort_keys=True)
             seen[key] = seen.get(key, 0) + 1
@@ -293,13 +301,37 @@ def run(route, model, history, emit, stop_flag=None, max_steps=8,
                 msgs.append({"role": "user", "content": (
                     "%s\n已于同一参数调用过 %s，结果不会再变，请直接给最终结论。\n%s"
                     % (OBS_OPEN, nm, OBS_CLOSE))})
+                txt = ""
                 continue
+            _todo.append((nm, ar, raw_call))
 
-            emit({"type": "tool_start", "name": nm, "args": ar, "step": step_i})
-            ts = time.time()
-            res = tools.call(nm, ar)
-            dms = int((time.time() - ts) * 1000)
-            out = (res.get("output") or "")[:MAX_OBS]
+        _chunks = []
+        for _it in _todo:
+            if _it[0] in _READ_ONLY and _chunks and _chunks[-1][0] == "ro":
+                _chunks[-1][1].append(_it)
+            elif _it[0] in _READ_ONLY:
+                _chunks.append(("ro", [_it]))
+            else:
+                _chunks.append(("rw", [_it]))
+
+        def _exec_par(nm_, ar_):
+            t0 = time.time()
+            r = tools.call(nm_, ar_)
+            return r, int((time.time() - t0) * 1000)
+
+        for _kind, _grp in _chunks:
+            if len(_grp) > 1:
+                emit({"type": "status",
+                      "text": "并行执行 %d 个只读工具…" % len(_grp)})
+                with futures.ThreadPoolExecutor(max_workers=min(4, len(_grp))) as _ex:
+                    _fs = [_ex.submit(_exec_par, n_, a_) for n_, a_, _ in _grp]
+                    _res = [f.result() for f in _fs]
+            else:
+                _res = [_exec_par(_grp[0][0], _grp[0][1])]
+
+            for (nm, ar, raw_call), (res, dms) in zip(_grp, _res):
+                emit({"type": "tool_start", "name": nm, "args": ar, "step": step_i})
+                out = (res.get("output") or "")[:MAX_OBS]
             emit({"type": "tool_result", "name": nm, "ok": bool(res.get("ok")),
                   "summary": res.get("summary", ""), "output": out,
                   "ms": dms, "step": step_i})
