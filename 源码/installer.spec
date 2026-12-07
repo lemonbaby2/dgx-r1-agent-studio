@@ -14,6 +14,6 @@ a = Analysis(
 )
 pyz = PYZ(a.pure, a.zipped_data)
 exe = EXE(pyz, a.scripts, a.binaries, a.zipfiles, a.datas, [],
-          name='DGX-R1-Agent-Studio-Setup-v1.1.0',
+          name='DGX-R1-Agent-Studio-Setup-v1.2.0',
           debug=False, strip=False, upx=False, console=True,
           icon=os.path.join(HERE, 'app.ico'))

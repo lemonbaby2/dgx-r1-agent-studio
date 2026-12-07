@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import agent, llm
 
 APP_NAME = "DGX R1 Agent Studio"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 DATA_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
                         "DGX-R1-Agent-Studio")
@@ -291,18 +291,23 @@ class Handler(BaseHTTPRequestHandler):
         return {k: unquote(v[0]) for k, v in q.items()}
 
     # ---------------- 业务 ----------------
-    def _route(self, force=False):
+    def _route(self, force=False, vision=False):
         cfg = load_config()
         cur = cfg.get("base") or ""
-        # 已保存的链路先快速探一次，通了就不必全扫
-        if cur and not force:
+        # 已保存的链路先快速探一次，通了就不必全扫。
+        # 视觉请求不复用保存的 base —— 那多半是生产机，不能压它。
+        if cur and not force and not vision:
             tok = None if "11434" in cur else llm.GW_TOKEN
             ok, ms = llm.probe(cur, tok, 1.5)
             if ok:
                 return {"base": cur, "token": tok, "label": cfg.get("route_label") or "已保存",
                         "ms": ms, "candidates": []}
-        r = llm.auto_route(force=force, saved=cur)
-        if r.get("base"):
+        r = llm.auto_route(force=force, saved=cur, vision=vision)
+        # ⛔ 视觉请求的落点不能写回 cfg["base"]：
+        # 一旦写回，下一句纯文本就会去空闲机 spark4（Tailscale 中继 390ms +
+        # 模型冷加载），实测要 65 秒 —— 看起来就是「卡住」。
+        # cfg["base"] 只记录文本通道的落点。
+        if r.get("base") and not vision:
             cfg["base"] = r["base"]
             cfg["route_label"] = r.get("label") or ""
             save_config(cfg)
@@ -449,20 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 emit({"type": "status", "text": "轮到你了，开始执行…"})
 
             cfg = load_config()
-            route = self._route()
-            # 硬探一次：saved base 可能"看起来有"但实际已断（Tailscale 掉线 / .217 关机 /
-            # 网关 token 过期），1.5s 的软探很容易放过它，随后请求就抛 10061。
-            if route.get("base"):
-                ok, _ms = llm.probe(route["base"], route.get("token"), 3.0)
-                if not ok:
-                    emit({"type": "notice",
-                          "message": "当前线路 %s 无响应，正在切换备用线路…" % route.get("label")})
-                    route = self._route(force=True)
-            if not route.get("base"):
-                emit({"type": "error", "message": "没有可用链路：DGX 与 PC 都探不通。请检查网络或 VPN。"})
-                emit({"type": "end", "answer": "", "steps": [], "ms": 0})
-                return
-
+            # 先解析请求，才知道该走「视觉池」还是「文本池」
             model = body.get("model") or cfg["model"]
             temperature = float(body.get("temperature") or cfg["temperature"])
             max_steps = int(body.get("max_steps") or cfg["max_steps"])
@@ -472,6 +464,47 @@ class Handler(BaseHTTPRequestHandler):
             if images:
                 images = [im.split(",", 1)[-1] for im in images]
             direct = not bool(body.get("agent", cfg.get("agent", True)))
+            # 带图 / 模型名含 vl / 模型不在本机文本池里 → 走视觉池（空闲新机）
+            vision = bool(images) or ("vl" in (model or "").lower())
+            route = self._route(vision=vision)
+            # 硬探一次：saved base 可能"看起来有"但实际已断（Tailscale 掉线 / 关机 /
+            # 网关 token 过期），1.5s 的软探很容易放过它，随后请求就抛 10061。
+            if route.get("base"):
+                ok, _ms = llm.probe(route["base"], route.get("token"), 3.0)
+                if not ok:
+                    emit({"type": "notice",
+                          "message": "当前线路 %s 无响应，正在切换备用线路…" % route.get("label")})
+                    route = self._route(force=True, vision=vision)
+            if not route.get("base"):
+                emit({"type": "error", "message": "没有可用链路：DGX 与 PC 都探不通。请检查网络或 VPN。"})
+                emit({"type": "end", "answer": "", "steps": [], "ms": 0})
+                return
+
+            # 视觉模型若不在所选节点上，换成本节点实际有的 VL 模型
+            if vision and route.get("base"):
+                try:
+                    have = [m.get("name") or m.get("model")
+                            for m in (llm.list_models(route["base"], route.get("token")) or [])]
+                except Exception:
+                    have = []
+                if have and model not in have:
+                    vl = [n for n in have if "vl" in (n or "").lower()]
+                    if vl:
+                        # 优先 MoE 型号：30b-a3b 实测 10–12s，稠密 32b 要 53s
+                        vl.sort(key=lambda n: (0 if "a3b" in n.lower() else 1))
+                        emit({"type": "notice",
+                              "message": "该节点无 %s，已改用 %s" % (model, vl[0])})
+                        model = vl[0]
+
+            # 远程（Tailscale / 公网）场景下 DGX 上的大模型多半是冷的：
+            # 19.6GB 的 VLM 从磁盘进显存要 10–60s，这段时间模型一个字节都不吐，
+            # 界面若不解释就会被当成「卡死」。这里先给提示 + 后台预热，双管齐下。
+            _vision = bool(images) or ("vl" in (model or "").lower())
+            emit({"type": "status",
+                  "text": ("正在唤醒视觉模型 %s（首次加载需 10–60 秒，请勿重复发送）…" % model)
+                          if _vision else ("正在连接 %s…" % model)})
+            if route.get("base"):
+                llm.warmup_async(route["base"], route.get("token"), model)
 
             # 断链自动换线重试：10061(拒绝连接) / 超时 / URLError 是"链路死了"而不是
             # "问题问错了"，换一条线路重来一次，避免把底层网络异常直接甩给用户看。

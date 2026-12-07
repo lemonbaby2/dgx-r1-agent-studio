@@ -23,18 +23,43 @@ OLD_TOKEN = "dgx-21bd2741aa423a56745df13ee398894b72c9"
 
 PUB = "https://spark-a8d2.tail83f79e.ts.net/dgx"
 
-# (节点 id, 链路标签, base, 是否带 token)
-# 顺序即优先级：局域网直连最快最稳，排第一；Tailscale/公网易断，靠后。
-ROUTES = [
+# ---- 两台 DGX 的分工（2026-12-08 实测定案）----
+# spark-a8d2 (dgx)  = 生产机，同网段 1ms，跑着 26 个容器，只让它干文本活
+# spark-d69d (dgx2) = 新机，Tailscale 经 sfo 中继 ~390ms，GPU 1% / 104GB 空闲，
+#                     有 qwen3-vl:32b / qwen3-vl:30b-a3b / qwen2.5vl / llava / minicpm-v
+# VLM 一律压到空闲的新机，不去挤生产机的显存。
+DGX2_TS = "http://spark4.tail83f79e.ts.net:11434"
+DGX2_IP = "http://100.81.101.18:11434"
+
+# 顺序即优先级（同一池内按列表先后取第一个探测通过的）。
+ROUTES_TEXT = [
     ("dgx", "直连 Ollama", "http://192.168.1.78:11434", False),
+    ("dgx", "Tailscale 直连", "http://spark-a8d2.tail83f79e.ts.net:11434", False),
+    ("dgx", "Tailscale IP", "http://100.97.27.19:11434", False),
+    ("dgx2", "新DGX 直连", DGX2_TS, False),
+    ("dgx2", "新DGX IP", DGX2_IP, False),
     ("dgx", "内网网关", "http://192.168.1.78:18940/node/dgx", True),
     ("dgx", "Tailscale 网关", "http://100.97.27.19:18940/node/dgx", True),
     ("dgx", "公网 Funnel", PUB + "/node/dgx", True),
     ("dgx", "公网机房", "https://robotics-ev-atlas.app.workbuddy.host", False),
 ]
 
+ROUTES_VISION = [
+    ("dgx2", "新DGX 直连（空闲机）", DGX2_TS, False),
+    ("dgx2", "新DGX IP（空闲机）", DGX2_IP, False),
+    ("dgx", "直连 Ollama", "http://192.168.1.78:11434", False),
+    ("dgx", "Tailscale 直连", "http://spark-a8d2.tail83f79e.ts.net:11434", False),
+    ("dgx", "Tailscale IP", "http://100.97.27.19:11434", False),
+]
+
+ROUTES = ROUTES_TEXT           # 向后兼容
+
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _UA = {"User-Agent": "dgx-r1-studio/1.0", "Accept": "application/json"}
+
+# 模型驻留时长。DGX 是生产机，VLM 有 19.6GB，不能常驻吃显存；
+# 给 10 分钟：一轮对话里连续几步不用重新加载，闲置即自动卸载，不挤占生产推理。
+KEEP_ALIVE = "10m"
 
 
 def opener():
@@ -67,36 +92,45 @@ def probe(base, token, timeout=2.5):
         return False, int((time.time() - t0) * 1000)
 
 
-def auto_route(force=False, saved=None):
-    """并行探所有链路，返回 {base, token, label, ms, candidates}。
+def auto_route(force=False, saved=None, vision=False):
+    """并行探所有链路，返回 {base, token, label, ms, node, candidates}。
 
-    saved：上次选中的 base，命中且探测通过时优先复用（省 1 次探测）。
+    vision=True 时用「视觉池」：优先空闲的新 DGX，避免把 20GB 的 VLM
+    压到跑着 26 个容器的生产机上。
+    选路按池内列表顺序（即人工设定的优先级），而不是按延迟排序 ——
+    延迟最低的往往正是那台不该被压的生产机。
     """
-    out = {"base": None, "token": None, "label": None, "ms": None,
+    pool = ROUTES_VISION if vision else ROUTES_TEXT
+    out = {"base": None, "token": None, "label": None, "ms": None, "node": None,
            "candidates": [], "at": time.strftime("%Y-%m-%d %H:%M:%S")}
     lock = threading.Lock()
     results = []
 
-    def work(item):
+    def work(idx_item):
+        idx, item = idx_item
         nid, label, base, needtok = item
         tok = GW_TOKEN if needtok else None
         # 局域网直连不需要 token；网关必须带
         ok, ms = probe(base, tok, 2.5)
         with lock:
             results.append({"id": nid, "label": label, "base": base,
-                            "token": tok, "ok": ok, "ms": ms})
+                            "token": tok, "ok": ok, "ms": ms, "pri": idx})
 
-    ths = [threading.Thread(target=work, args=(it,), daemon=True) for it in ROUTES]
+    ths = [threading.Thread(target=work, args=((i, it),), daemon=True)
+           for i, it in enumerate(pool)]
     for t in ths:
         t.start()
     for t in ths:
         t.join(timeout=6)
 
-    results.sort(key=lambda x: (not x["ok"], x["ms"] if x["ok"] else 0))
+    results.sort(key=lambda x: (not x["ok"], x["pri"]))
     out["candidates"] = results
 
+    pool_bases = {r["base"].rstrip("/") for r in results}
     pick = None
-    if saved:
+    # 视觉请求绝不复用 saved：saved 通常是 1ms 的生产机，它在视觉池里排在后面，
+    # 但「复用」会把它直接提回第一顺位，等于绕过了防压生产的排序。
+    if saved and not vision and saved.rstrip("/") in pool_bases:
         for r in results:
             if r["ok"] and r["base"].rstrip("/") == saved.rstrip("/"):
                 pick = r
@@ -105,7 +139,7 @@ def auto_route(force=False, saved=None):
         pick = next((r for r in results if r["ok"]), None)
 
     if pick:
-        out.update(base=pick["base"], token=pick["token"],
+        out.update(base=pick["base"], token=pick["token"], node=pick["id"],
                    label=pick["label"], ms=pick["ms"])
     return out
 
@@ -161,6 +195,7 @@ def chat_stream(base, token, model, messages, temperature=0.6,
         "model": model,
         "messages": msgs,
         "stream": True,
+        "keep_alive": KEEP_ALIVE,
         "options": {"temperature": temperature, "num_predict": int(num_predict)},
     }
     if tools:
@@ -170,10 +205,46 @@ def chat_stream(base, token, model, messages, temperature=0.6,
         url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers=headers(token, {"Content-Type": "application/json"}))
     out, think, calls = [], [], []
-    with _OPENER.open(req, timeout=timeout) as r:
-        for raw in r:
+    # ---- 看门狗 ----
+    # urllib 的 timeout 只管单次 recv，`for raw in r` 在链路中途静默时仍会一直等，
+    # 最长可等到 600s，界面上就是「卡住不动」。这里改成：
+    #   首字节最多等 FIRST_STALL（冷启动加载 19.6GB VLM 实测 11–60s，给足）
+    #   出字之后两包之间最多等 MID_STALL，超了立刻抛错让上层换线路重试
+    FIRST_STALL = 180
+    MID_STALL = 75
+    deadline = time.time() + float(timeout)
+    got_any = False
+    with _OPENER.open(req, timeout=FIRST_STALL) as r:
+        sock = None
+        try:
+            sock = r.fp.raw._sock          # CPython http.client 内部，拿不到就算了
+        except Exception:
+            sock = None
+        while True:
             if stop_flag is not None and stop_flag.is_set():
                 break
+            if time.time() > deadline:
+                raise TimeoutError("整体超时 %.0fs，已中止" % float(timeout))
+            try:
+                raw = r.readline()
+            except Exception as e:  # noqa: BLE001
+                name = type(e).__name__
+                if "timeout" in name.lower() or "timed out" in str(e).lower():
+                    if not got_any:
+                        raise RuntimeError(
+                            "首字节超时：%ds 内模型没有任何输出（可能正在加载大模型或链路已断）"
+                            % FIRST_STALL)
+                    raise RuntimeError("流中断：%ds 没有新数据（链路静默，已中止）" % MID_STALL)
+                raise
+            if not raw:
+                break
+            if not got_any:
+                got_any = True
+                if sock is not None:
+                    try:
+                        sock.settimeout(MID_STALL)   # 出字后收紧，快速发现断流
+                    except Exception:
+                        pass
             line = raw.decode("utf-8", "ignore").strip()
             if not line:
                 continue
@@ -207,3 +278,27 @@ def chat_once(base, token, model, messages, temperature=0.3, num_predict=2048,
     txt, _, _ = chat_stream(base, token, model, messages, temperature=temperature,
                             num_predict=num_predict, timeout=timeout, images=images)
     return txt
+
+
+def warmup_async(base, token, model):
+    """后台把模型先加载进显存，不等待结果。
+
+    作用：用户点发送时模型已在加载，界面能立刻显示「正在唤醒模型」，
+    而不是傻等 30–60 秒以为卡死。失败完全静默（下一句 chat 会自己加载）。
+    """
+    def _run():
+        try:
+            payload = {"model": model, "prompt": "", "stream": False,
+                       "keep_alive": KEEP_ALIVE, "options": {"num_predict": 1}}
+            req = urllib.request.Request(
+                base.rstrip("/") + "/api/generate",
+                data=json.dumps(payload).encode("utf-8"),
+                headers=headers(token, {"Content-Type": "application/json"}))
+            with _OPENER.open(req, timeout=240) as r:
+                r.read(128)
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    return t

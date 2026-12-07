@@ -12,7 +12,7 @@ import time
 import winreg
 
 APP_NAME = "DGX R1 Agent Studio"
-APP_VER = "1.1.0"
+APP_VER = "1.2.0"
 EXE_NAME = "DGX-R1-Agent-Studio.exe"
 REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DGXR1AgentStudio"
 REG_SOFT = r"Software\DGXR1AgentStudio"
