@@ -1,0 +1,6 @@
+# 运行期只需要这一个（其余四个由它自动带入）
+pywebview==6.2.1
+
+# ---- 以下仅打包时使用，运行期不需要 ----
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.7

@@ -8,7 +8,14 @@
 
 > v1.2.0 新增：**视觉千问 VLM（qwen3-vl）看图** + **双 DGX 分流**（视觉压空闲机、文本走生产机）
 > + **无数据看门狗**（断流 75 秒即中止换线，不再静默卡 10 分钟）。
-> 详见 `交付_Tailscale设备与VLM部署_v1.2.0.md`。
+> 详见 `5_文档/交付_Tailscale设备与VLM部署_v1.2.0.md`。
+
+### 📦 想直接拿走？下载完整交付包
+
+[`完整交付包/DGX-R1-Agent-Studio_v1.2.0_完整包_20261208.zip`](完整交付包/DGX-R1-Agent-Studio_v1.2.0_完整包_20261208.zip)
+（41.4 MB）—— 一个 zip 装齐 **前后端源码 + 两种安装包 + 依赖清单 + 测试脚本 + 全部文档**，
+另附 `版本与校验.txt`（30 个文件的 SHA256）。`zipfile.testzip()` 通过，包内安装器 SHA256 与磁盘构建产物一致。
+只想用软件的话，直接取 `安装包/DGX-R1-Agent-Studio-Setup-v1.2.0.exe`（24.6 MB）双击安装即可。
 
 ---
 
@@ -27,7 +34,7 @@
 
 ### 2. 不能并行 —— 三个锁
 
-> 详见 [`设计_并行执行架构_v1.1.md`](设计_并行执行架构_v1.1.md)
+> 详见 [`设计_并行执行架构_v1.1.md`](5_文档/设计_并行执行架构_v1.1.md)
 
 根因是三处硬编码：后端一把全局锁 `_BUSY`、一个全局停止标志 `_STOP`、前端一个全局 `S.busy`。
 三者叠加 → 整个进程同时只允许一条对话流，而且点停止会把所有会话一起停掉。
@@ -112,21 +119,34 @@
 
 ---
 
-## 三、目录结构
+## 三、目录结构（本仓库 = 完整交付）
 
 ```
+README.md                     本文件
+版本与校验.txt                30 个文件的 SHA256 + 体积
 源码/
   main.py                     程序入口（pywebview 原生窗口，不可用时回落浏览器）
+  installer.py  installer.spec  DGX-R1-Agent-Studio.spec  app.ico  _make_icon.py
   server/
     app.py                    HTTP 服务 + SSE + 并发任务表 + 会话/配置
-    agent.py                  Agent 主循环（工具调用回路）
-    llm.py                    多链路探测与选路
+    agent.py                  Agent 主循环（工具调用回路 + 只读工具并发）
+    llm.py                    双池选路（文本/视觉）+ 无数据看门狗 + 预热
     tools.py                  文件/命令/执行 Python 等工具
+    app.py.bak_dgxfix_20261201 历史备份
   web/
-    index.html  app.js  app.css   前端（无框架，纯 JS）
-  installer.py                安装程序（免管理员，写 HKCU）
-  *.spec                      PyInstaller 打包配置
-安装包/                        Setup.exe
+    index.html  app.js  app.css  seed_sessions.json   前端（无框架，纯 JS）
+安装包/
+  DGX-R1-Agent-Studio-Setup-v1.2.0.exe      24.6 MB（带卸载项）
+  DGX-R1-Agent-Studio_免安装单文件.exe      17.0 MB（绿色版）
+3_依赖与构建/
+  依赖清单.md  requirements.txt  构建说明.md
+4_测试与验收/
+  _e2e_vlm.py  _vlm_compare.py  vlm_probe.py  probe.png  验收记录.md
+5_文档/
+  使用说明.txt  交付_Tailscale设备与VLM部署_v1.2.0.md  设计_并行执行架构_v1.1.md
+完整交付包/
+  DGX-R1-Agent-Studio_v1.2.0_完整包_20261208.zip   41.4 MB（上述全部的一键归档）
+截图/                         界面截图
 ```
 
 ## 四、自己打包

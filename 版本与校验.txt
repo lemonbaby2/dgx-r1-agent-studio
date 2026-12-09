@@ -1,0 +1,36 @@
+DGX R1 Agent Studio v1.2.0 · 完整包校验清单
+生成时间 2026-12-08 02:00 (GMT+8)
+文件数 30，合计 41.9 MB
+
+路径                                                                 字节  SHA256
+--------------------------------------------------------------------------------------------------------------
+1_源码/DGX-R1-Agent-Studio.spec                                    1670  2ada3a77fd6091bdbe4513a2df4e935a4e77283938afd23ae56c3a0ab47df217
+1_源码/_make_icon.py                                               1709  202f2cfbcca1435fb05ddbd102eb715afe129c6a19ce9ffffd7935d4e60f9012
+1_源码/_历史备份/app.py.bak_dgxfix_20261201                           18379  8dc5958aa0a9ccfcf4fa61485ec32ce2593655ed05f92030a11fd6309f8fadcf
+1_源码/app.ico                                                     4735  c5919568ff54220eeda44021a1be157f44ec4cdb48b73ee9e20b6bc124b485ec
+1_源码/installer.py                                                7270  9c83265b738c037964f7515f134197cb29489e6c9ca89b0318b0042e893743ae
+1_源码/installer.spec                                               771  66d9b8ad8737cfae2e19c08fd3c086b94b559c70ba64044149c83fb45588decf
+1_源码/main.py                                                     8188  08a07a40f3aee304e7551dcae3b60b3d45916a78f9cda9171161818c0f2448a1
+1_源码/server/__init__.py                                            56  f4df5e0a12652c1ca2faba18e16f00ce93b632fd2a5123ee18902bc052983649
+1_源码/server/agent.py                                            15179  8bc570d865ec5df040fcc3e495c451bc8f7cf051d3bab44f2a893e45ed4ad9aa
+1_源码/server/app.py                                              28282  07aec3427df96ed55155cb9660ba34c8056aa0cd44bb94482bd47eea12b1b074
+1_源码/server/llm.py                                              12203  5e2fbee42083a1290a2fb7f9c7fae767c40f9de3769a4024bfa7b6bfa974b497
+1_源码/server/tools.py                                            18106  6a042d01c20fa33a2c2822efbf70b90552086f29237b31259f47815eff53e95b
+1_源码/web/app.css                                                21057  16c2c7d715b7fbf75bc894054fc7f8533a8fcbfbf9ed674f50d74b1e3d1d7499
+1_源码/web/app.js                                                 33813  c0e8b59def22a6a5549e7dcf47fd87868549180a695e92650a51e27099f39610
+1_源码/web/index.html                                             12198  b4b5b4f001d1279e008863fa5825192977c9d2b359d6c172cd0761a70aee71c7
+1_源码/web/seed_sessions.json                                      2358  d682fc94290ae051e7489218f747d836e70451c5ec77f81f57bd95e22f388c25
+2_安装包/DGX-R1-Agent-Studio-Setup-v1.2.0.exe                   24654231  a0370bb16fb10b507ab2b14eb1fcdfaa2746ed7d159633db9aeca60fcd5f99c6
+2_安装包/DGX-R1-Agent-Studio_免安装单文件.exe                         17010001  4e459866f43d01c9515677f411eead2aebccda78144f4c8b07ac051a97850319
+3_依赖与构建/requirements.txt                                          202  865c6f2d1d316c3b3fbc7ab5f4e7563277612f35f7e95df9e1de9ae055a7c94f
+3_依赖与构建/依赖清单.md                                                  2099  5cd188dd2921bbdc9f8a65c7a57eb8695a980daef0b409799f997d8c8a9e0bd2
+3_依赖与构建/构建说明.md                                                  2235  5c14837f5741fc835edde0a3a5c5168cfdf82631053cf9a2363fec651a23e93e
+4_测试与验收/_e2e_vlm.py                                              4723  faf4b4d330048386eb07c1c3f74b454ffb410e6c1dd72b3774d0135a58bd249e
+4_测试与验收/_vlm_compare.py                                          2042  f63c730eb7074a73cc900e7dcbb9031914444e23100647da990bc6b4273b16d2
+4_测试与验收/probe.png                                                1464  89ff5b47328aaad04c325029e8b20d66dd8ddef3f2a7a4da93ecb0824daf235e
+4_测试与验收/vlm_probe.py                                             1946  66147f5411e8416c00bffe248795a51ab82e21dfa894d915d8989b3b48610665
+4_测试与验收/验收记录.md                                                  3118  03be480b7c9bdb4b13668107a97ea270c6a49c498434ef1b12ea219db128dd89
+5_文档/交付_Tailscale设备与VLM部署_v1.2.0.md                              7238  8c39b38f1dffc7e02e7331142d69954a08141f1e04dd96d6ffb96ac2ed063d54
+5_文档/使用说明.txt                                                    6231  9bac007469618c67673e494006a2213081c50e8b8c7c477d3f5fb2eeb0e1ba77
+5_文档/设计_并行执行架构_v1.1.md                                           7652  080916b7a7161da665d0270ec7cd4783a20ef2e02d8c8c9d31670482a1c19315
+README.md                                                        1998  0827ea5c2f76bb2965cddf43f124af327463e575a40952fbd7f481049644f93d
